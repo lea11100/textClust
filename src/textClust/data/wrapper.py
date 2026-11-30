@@ -7,22 +7,26 @@ from textClust.data.stream import Stream
 from textClust.data.point import RawPoint
 from typing import List, Optional
 import json
+from tqdm import tqdm
+
 
 class SocialEDWrapper(Stream):
     """Load a static numpy array from disk as raw points."""
 
-    def __init__(self, file_path: str, max_samples: Optional[int] = None, random_start_seed: Optional[int] = None, **kwargs):
+    def __init__(self, file_path: str, max_samples: Optional[int] = None, random_start_seed: Optional[int] = None, verbose: bool = False, **kwargs):
         """Initialize the numpy wrapper.
 
         Args:
             file_path: Path to an input numpy file.
             max_samples: Maximum number of samples to load. If `None`, load all samples.
             random_start_seed: Seed for random number generation.
+            verbose: Whether to show a progress bar while streaming.
         """
         super().__init__(**kwargs)
         self.max_samples = max_samples
         self.file_path = file_path
         self.random_start_seed = random_start_seed
+        self.verbose = verbose
     
     def load(self, **kwargs):
         """Return a generator of `RawPoint` records from `file_path`."""
@@ -52,14 +56,14 @@ class SocialEDWrapper(Stream):
         if self.max_samples is not None:
             end = min(start + self.max_samples, data.shape[0])
         data = data[start:end]
-        for i in range(data.shape[0]):
+        for i in tqdm(range(data.shape[0]), desc="Streaming tweets", unit="tweet", disable=not self.verbose):
             yield RawPoint(text=data[i, 1], timestamp=data[i, 7], text_id=data[i, 0], cluster_id=data[i, 2])
         yield None
 
 class StaticJsonWrapper(Stream):
     """Load newline-delimited JSON records from disk as raw points."""
 
-    def __init__(self, file_path: str, max_samples: Optional[int] = None, random_start_seed: Optional[int] = None, do_check: bool = False, **kwargs):
+    def __init__(self, file_path: str, max_samples: Optional[int] = None, random_start_seed: Optional[int] = None, do_check: bool = False, verbose: bool = False, **kwargs):
         """Initialize the JSON wrapper.
 
         Args:
@@ -67,6 +71,7 @@ class StaticJsonWrapper(Stream):
             max_samples: Maximum number of samples to load. If `None`, load all samples.
             random_start_seed: Optional seed for choosing a random starting record.
             do_check: Whether to check the file for duplicate tweet IDs before loading.
+            verbose: Whether to show a progress bar while streaming.
             **kwargs: Additional arguments forwarded to the base stream initializer.
         """
         super().__init__(**kwargs)
@@ -74,6 +79,7 @@ class StaticJsonWrapper(Stream):
         self.file_path = file_path
         self.random_start_seed = random_start_seed
         self.do_check = do_check
+        self.verbose = verbose
     
     def load(self, **kwargs):
         """Return a generator of `RawPoint` records from `file_path`."""
@@ -88,7 +94,9 @@ class StaticJsonWrapper(Stream):
                 start = np.random.randint(0, file_length)
             if self.max_samples is not None:
                 end = min(start + self.max_samples, file_length)
-            with open(self.file_path, "r") as file:
+            total = (file_length if end is None else end) - start
+            with open(self.file_path, "r") as file, \
+                    tqdm(total=total, desc="Streaming tweets", unit="tweet", disable=not self.verbose) as bar:
                 for l in file:
                     if i < start:
                         i += 1
@@ -96,6 +104,7 @@ class StaticJsonWrapper(Stream):
                     if end is not None and i >= end:
                         break
                     i += 1
+                    bar.update(1)
                     item = json.loads(l)
                     text = item.get("tweets", None)
                     timestamp = item.get("ts", None)
